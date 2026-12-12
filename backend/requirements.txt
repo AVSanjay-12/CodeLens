@@ -7,3 +7,4 @@ alembic
 sqlalchemy
 redis
 httpx
+pytest
