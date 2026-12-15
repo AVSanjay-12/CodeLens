@@ -1,12 +1,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.application.repository_service import (
     OwnerNotFound,
+    RepositoryIndexStatus,
+    RepositoryNotFound,
     RepositoryService,
 )
 from app.domain.enums import IndexingJobStatus, IndexingJobType, RepositoryStatus
@@ -50,6 +52,18 @@ class RepositoryRegistrationResponse(BaseModel):
 
     repository: RepositoryResponse
     indexing_job: IndexingJobResponse
+
+
+class RepositoryIndexStatusResponse(BaseModel):
+    """The lifecycle and latest-job status for one repository."""
+
+    repository_id: UUID
+    repository_status: RepositoryStatus
+    job_status: IndexingJobStatus | None
+    progress: int | None
+    files_processed: int | None
+    files_total: int | None
+    error: str | None
 
 
 def get_repository_service(
@@ -98,4 +112,113 @@ def create_repository(
             type=registration.indexing_job.type,
             status=registration.indexing_job.status,
         ),
+    )
+
+
+@router.get("", response_model=list[RepositoryResponse])
+def list_repositories(
+    owner_id: UUID,
+    service: Annotated[RepositoryService, Depends(get_repository_service)],
+) -> list[RepositoryResponse]:
+    """List repositories belonging to the supplied owner."""
+
+    try:
+        repositories = service.list_repositories(owner_id=owner_id)
+
+    except OwnerNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return [_repository_response(repository) for repository in repositories]
+
+
+@router.get("/{repository_id}", response_model=RepositoryResponse)
+def get_repository(
+    repository_id: UUID,
+    owner_id: UUID,
+    service: Annotated[RepositoryService, Depends(get_repository_service)],
+) -> RepositoryResponse:
+    """Return one repository, scoped to its owner."""
+
+    try:
+        repository = service.get_repository(
+            owner_id=owner_id,
+            repository_id=repository_id,
+        )
+
+    except (OwnerNotFound, RepositoryNotFound) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return _repository_response(repository)
+
+
+@router.delete("/{repository_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_repository(
+    repository_id: UUID,
+    owner_id: UUID,
+    service: Annotated[RepositoryService, Depends(get_repository_service)],
+) -> Response:
+    """Delete one repository, scoped to its owner."""
+
+    try:
+        service.delete_repository(
+            owner_id=owner_id,
+            repository_id=repository_id,
+        )
+
+    except (OwnerNotFound, RepositoryNotFound) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{repository_id}/index-status",
+    response_model=RepositoryIndexStatusResponse,
+)
+def get_repository_index_status(
+    repository_id: UUID,
+    owner_id: UUID,
+    service: Annotated[RepositoryService, Depends(get_repository_service)],
+) -> RepositoryIndexStatusResponse:
+    """Return the repository lifecycle state and latest indexing progress."""
+
+    try:
+        index_status = service.get_index_status(
+            owner_id=owner_id,
+            repository_id=repository_id,
+        )
+
+    except (OwnerNotFound, RepositoryNotFound) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return _index_status_response(index_status)
+
+
+def _repository_response(repository) -> RepositoryResponse:
+    """Map a persistence model to its stable API representation."""
+
+    return RepositoryResponse(
+        id=repository.id,
+        name=repository.name,
+        url=repository.url,
+        branch=repository.branch,
+        status=repository.status,
+    )
+
+
+def _index_status_response(
+    index_status: RepositoryIndexStatus,
+) -> RepositoryIndexStatusResponse:
+    """Map repository and job state to the index-status response shape."""
+
+    indexing_job = index_status.indexing_job
+
+    return RepositoryIndexStatusResponse(
+        repository_id=index_status.repository.id,
+        repository_status=index_status.repository.status,
+        job_status=indexing_job.status if indexing_job else None,
+        progress=indexing_job.progress if indexing_job else None,
+        files_processed=indexing_job.files_processed if indexing_job else None,
+        files_total=indexing_job.files_total if indexing_job else None,
+        error=indexing_job.error if indexing_job else None,
     )

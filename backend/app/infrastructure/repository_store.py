@@ -57,6 +57,27 @@ class RepositoryStore:
 
         return self._db.scalar(statement)
 
+    def list_repositories_for_owner(
+        self,
+        *,
+        owner_id: uuid.UUID,
+    ) -> list[Repository]:
+        """Return an owner's repositories, newest first."""
+
+        statement = (
+            select(Repository)
+            .where(Repository.owner_id == owner_id)
+            .order_by(Repository.created_at.desc())
+        )
+
+        return list(self._db.scalars(statement))
+
+    def delete_repository(self, repository: Repository) -> None:
+        """Delete a repository and its cascade-related records without commit."""
+
+        self._db.delete(repository)
+        self._db.flush()
+
     def update_repository_status(
         self,
         repository: Repository,
@@ -128,3 +149,19 @@ class RepositoryStore:
         )
 
         return list(self._db.scalars(statement))
+
+    def get_latest_indexing_job_for_repository(
+        self,
+        *,
+        repository_id: uuid.UUID,
+    ) -> IndexingJob | None:
+        """Return the most recently created indexing job for a repository."""
+
+        statement = (
+            select(IndexingJob)
+            .where(IndexingJob.repository_id == repository_id)
+            .order_by(IndexingJob.created_at.desc())
+            .limit(1)
+        )
+
+        return self._db.scalar(statement)
