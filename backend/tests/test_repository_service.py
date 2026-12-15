@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from app.application.repository_service import RepositoryService
+from app.application.repository_service import OwnerNotFound, RepositoryService
 from app.domain.enums import IndexingJobStatus, IndexingJobType, RepositoryStatus
 from app.domain.repository_url import InvalidRepositoryUrl
 
@@ -18,6 +18,7 @@ def test_register_repository_creates_pending_records_and_commits():
     indexing_job = SimpleNamespace(status=IndexingJobStatus.PENDING)
     db = Mock()
     store = Mock()
+    store.get_user_by_id.return_value = SimpleNamespace()
     store.create_repository.return_value = repository
     store.create_indexing_job.return_value = indexing_job
     service = RepositoryService(db, store)
@@ -68,6 +69,7 @@ def test_register_repository_rejects_invalid_url_before_writing():
 def test_register_repository_rolls_back_when_persistence_fails():
     db = Mock()
     store = Mock()
+    store.get_user_by_id.return_value = SimpleNamespace()
     store.create_repository.return_value = SimpleNamespace(id=uuid.uuid4())
     store.create_indexing_job.side_effect = RuntimeError("Database write failed")
     service = RepositoryService(db, store)
@@ -81,3 +83,22 @@ def test_register_repository_rolls_back_when_persistence_fails():
 
     db.commit.assert_not_called()
     db.rollback.assert_called_once_with()
+
+
+def test_register_repository_rejects_unknown_owner_before_writing():
+    db = Mock()
+    store = Mock()
+    store.get_user_by_id.return_value = None
+    service = RepositoryService(db, store)
+
+    with pytest.raises(OwnerNotFound, match="Repository owner does not exist"):
+        service.register_repository(
+            owner_id=uuid.uuid4(),
+            name="openai-python",
+            url="https://github.com/openai/openai-python.git",
+        )
+
+    store.create_repository.assert_not_called()
+    store.create_indexing_job.assert_not_called()
+    db.commit.assert_not_called()
+    db.rollback.assert_not_called()

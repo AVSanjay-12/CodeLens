@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.domain.enums import IndexingJobType, RepositoryStatus
 from app.infrastructure.models.indexing_job import IndexingJob
 from app.infrastructure.models.repository import Repository
+from app.infrastructure.models.user import User
 
 
 class RepositoryStore:
@@ -35,6 +36,11 @@ class RepositoryStore:
         self._db.flush()
 
         return repository
+
+    def get_user_by_id(self, user_id: uuid.UUID) -> User | None:
+        """Return a user by primary key, if it exists."""
+
+        return self._db.get(User, user_id)
 
     def get_repository_for_owner(
         self,

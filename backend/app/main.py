@@ -4,6 +4,7 @@ import time
 from fastapi import FastAPI, Request
 
 from app.api.error_handlers import register_exception_handlers
+from app.api.repositories import router as repositories_router
 from app.config.logging_config import configure_logging
 from app.config.settings import get_settings
 from app.api.health import router as health_router
@@ -22,6 +23,10 @@ app = FastAPI(
 register_exception_handlers(app)
 app.include_router(
     health_router,
+    prefix=settings.api_prefix,
+)
+app.include_router(
+    repositories_router,
     prefix=settings.api_prefix,
 )
 

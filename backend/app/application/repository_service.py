@@ -23,6 +23,10 @@ class RepositoryRegistration:
     indexing_job: IndexingJob
 
 
+class OwnerNotFound(ValueError):
+    """Raised when repository registration references a missing owner."""
+
+
 class RepositoryService:
     """Coordinate repository-registration application workflows."""
 
@@ -41,6 +45,9 @@ class RepositoryService:
         """Create a pending repository and its initial pending indexing job."""
 
         validated_url = validate_repository_url(url)
+
+        if self._store.get_user_by_id(owner_id) is None:
+            raise OwnerNotFound("Repository owner does not exist.")
 
         try:
             repository = self._store.create_repository(
