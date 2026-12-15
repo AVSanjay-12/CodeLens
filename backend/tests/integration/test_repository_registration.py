@@ -1,5 +1,7 @@
 import os
+import subprocess
 import uuid
+from pathlib import Path
 
 import pytest
 from sqlalchemy import func, select
@@ -16,10 +18,15 @@ from app.application.repository_service import (
     RepositoryNotFound,
     RepositoryService,
 )
+from app.application.indexing_job_service import IndexingJobService
 from app.domain.enums import IndexingJobStatus, IndexingJobType, RepositoryStatus
 from app.infrastructure.models.indexing_job import IndexingJob
 from app.infrastructure.models.repository import Repository
 from app.infrastructure.models.user import User
+from app.infrastructure.repository_acquirer import (
+    GitRepositoryManager,
+    RepositoryAcquisitionError,
+)
 from app.infrastructure.repository_store import RepositoryStore
 
 
@@ -34,6 +41,68 @@ def create_user(db_session: Session) -> User:
     db_session.flush()
 
     return user
+
+
+def git(*arguments: str, cwd: Path) -> str:
+    """Run Git while preparing a local integration-test repository."""
+
+    result = subprocess.run(
+        ["git", *arguments],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    return result.stdout.strip()
+
+
+def create_git_repository(tmp_path: Path) -> tuple[Path, str]:
+    """Create a committed local Git repository for acquisition tests."""
+
+    source_path = tmp_path / "source"
+    source_path.mkdir()
+    git("init", "--initial-branch", "main", cwd=source_path)
+    git("config", "user.email", "test@example.com", cwd=source_path)
+    git("config", "user.name", "CodeLens Test", cwd=source_path)
+    (source_path / "README.md").write_text("repository snapshot\n")
+    git("add", "README.md", cwd=source_path)
+    git("commit", "-m", "Initial commit", cwd=source_path)
+
+    return source_path, git("rev-parse", "HEAD", cwd=source_path)
+
+
+def create_initial_indexing_job(
+    db_session: Session,
+    *,
+    owner_id: uuid.UUID,
+    url: str,
+    branch: str | None,
+) -> tuple[Repository, IndexingJob]:
+    """Create records directly for a local-Git indexing integration test."""
+
+    repository = Repository(
+        owner_id=owner_id,
+        name="local-test-repository",
+        url=url,
+        branch=branch,
+        status=RepositoryStatus.PENDING,
+    )
+    db_session.add(repository)
+    db_session.flush()
+
+    indexing_job = IndexingJob(
+        repository_id=repository.id,
+        type=IndexingJobType.INITIAL,
+        status=IndexingJobStatus.PENDING,
+        progress=0,
+        files_processed=0,
+        files_total=0,
+    )
+    db_session.add(indexing_job)
+    db_session.flush()
+
+    return repository, indexing_job
 
 
 def test_register_repository_persists_related_records(db_session: Session):
@@ -143,3 +212,80 @@ def test_delete_repository_removes_its_indexing_jobs(db_session: Session):
 
     assert repository is None
     assert indexing_job_count == 0
+
+
+def test_initial_indexing_job_acquires_snapshot_and_records_commit(
+    db_session: Session,
+    tmp_path: Path,
+):
+    owner = create_user(db_session)
+    source_path, commit_sha = create_git_repository(tmp_path)
+    repository, indexing_job = create_initial_indexing_job(
+        db_session,
+        owner_id=owner.id,
+        url=str(source_path),
+        branch="main",
+    )
+    manager = GitRepositoryManager(
+        storage_path=tmp_path / "snapshots",
+        clone_timeout_seconds=10,
+    )
+    service = IndexingJobService(
+        db_session,
+        RepositoryStore(db_session),
+        manager,
+    )
+
+    result = service.process_initial_job(indexing_job.id)
+    db_session.expire_all()
+    stored_repository = db_session.get(Repository, repository.id)
+    stored_job = db_session.get(IndexingJob, indexing_job.id)
+
+    assert result.snapshot.commit_sha == commit_sha
+    assert (result.snapshot.path / "README.md").read_text() == (
+        "repository snapshot\n"
+    )
+    assert stored_repository is not None
+    assert stored_repository.status is RepositoryStatus.READY
+    assert stored_repository.last_indexed_commit == commit_sha
+    assert stored_job is not None
+    assert stored_job.status is IndexingJobStatus.COMPLETED
+    assert stored_job.progress == 100
+    assert stored_job.started_at is not None
+    assert stored_job.completed_at is not None
+
+
+def test_initial_indexing_job_records_acquisition_failure(
+    db_session: Session,
+    tmp_path: Path,
+):
+    owner = create_user(db_session)
+    source_path, _ = create_git_repository(tmp_path)
+    repository, indexing_job = create_initial_indexing_job(
+        db_session,
+        owner_id=owner.id,
+        url=str(source_path),
+        branch="missing",
+    )
+    manager = GitRepositoryManager(
+        storage_path=tmp_path / "snapshots",
+        clone_timeout_seconds=10,
+    )
+    service = IndexingJobService(
+        db_session,
+        RepositoryStore(db_session),
+        manager,
+    )
+
+    with pytest.raises(RepositoryAcquisitionError):
+        service.process_initial_job(indexing_job.id)
+
+    db_session.expire_all()
+    stored_repository = db_session.get(Repository, repository.id)
+    stored_job = db_session.get(IndexingJob, indexing_job.id)
+
+    assert stored_repository is not None
+    assert stored_repository.status is RepositoryStatus.FAILED
+    assert stored_job is not None
+    assert stored_job.status is IndexingJobStatus.FAILED
+    assert stored_job.error == "Git could not acquire the repository snapshot."

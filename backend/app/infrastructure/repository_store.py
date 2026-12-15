@@ -1,9 +1,14 @@
 import uuid
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.domain.enums import IndexingJobType, RepositoryStatus
+from app.domain.enums import (
+    IndexingJobStatus,
+    IndexingJobType,
+    RepositoryStatus,
+)
 from app.infrastructure.models.indexing_job import IndexingJob
 from app.infrastructure.models.repository import Repository
 from app.infrastructure.models.user import User
@@ -102,6 +107,14 @@ class RepositoryStore:
 
         return repository
 
+    def get_repository_by_id(
+        self,
+        repository_id: uuid.UUID,
+    ) -> Repository | None:
+        """Return a repository by primary key for internal job processing."""
+
+        return self._db.get(Repository, repository_id)
+
     def create_indexing_job(
         self,
         *,
@@ -116,6 +129,35 @@ class RepositoryStore:
         )
 
         self._db.add(indexing_job)
+        self._db.flush()
+
+        return indexing_job
+
+    def get_indexing_job_by_id(
+        self,
+        job_id: uuid.UUID,
+    ) -> IndexingJob | None:
+        """Return an indexing job by primary key for internal processing."""
+
+        return self._db.get(IndexingJob, job_id)
+
+    def update_indexing_job(
+        self,
+        indexing_job: IndexingJob,
+        *,
+        status: IndexingJobStatus,
+        progress: int,
+        error: str | None,
+        started_at: datetime | None,
+        completed_at: datetime | None,
+    ) -> IndexingJob:
+        """Persist an indexing job's lifecycle and progress fields."""
+
+        indexing_job.status = status
+        indexing_job.progress = progress
+        indexing_job.error = error
+        indexing_job.started_at = started_at
+        indexing_job.completed_at = completed_at
         self._db.flush()
 
         return indexing_job
