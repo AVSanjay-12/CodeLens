@@ -35,6 +35,7 @@ Thumbs.db
 
 # Local databases and generated data
 *.db
+.data/
 
 # Documentation
 Docs/
