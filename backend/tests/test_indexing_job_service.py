@@ -169,3 +169,31 @@ def test_process_initial_job_rejects_a_job_with_missing_repository():
 
     manager.acquire.assert_not_called()
     db.commit.assert_not_called()
+
+
+def test_process_next_initial_job_claims_and_processes_one_job():
+    repository, indexing_job = pending_records()
+    service, db, store, manager = configured_service(repository, indexing_job)
+    snapshot = SimpleNamespace(commit_sha="b" * 40)
+    store.claim_next_pending_initial_indexing_job.return_value = indexing_job
+    manager.acquire.return_value = snapshot
+
+    result = service.process_next_initial_job()
+
+    assert result is not None
+    assert result.snapshot is snapshot
+    store.claim_next_pending_initial_indexing_job.assert_called_once_with()
+    manager.acquire.assert_called_once_with(repository)
+    assert db.commit.call_count == 2
+
+
+def test_process_next_initial_job_returns_none_when_queue_is_empty():
+    db = Mock()
+    store = Mock()
+    store.claim_next_pending_initial_indexing_job.return_value = None
+    service = IndexingJobService(db, store, Mock())
+
+    result = service.process_next_initial_job()
+
+    assert result is None
+    db.rollback.assert_called_once_with()

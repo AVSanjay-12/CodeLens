@@ -289,3 +289,81 @@ def test_initial_indexing_job_records_acquisition_failure(
     assert stored_job is not None
     assert stored_job.status is IndexingJobStatus.FAILED
     assert stored_job.error == "Git could not acquire the repository snapshot."
+
+
+def test_pending_initial_job_claim_skips_a_job_locked_by_another_worker(
+    integration_engine,
+):
+    """Verify PostgreSQL row locking prevents duplicate worker claims."""
+
+    seed_session = Session(integration_engine)
+    first_worker_session = None
+    second_worker_session = None
+    owner_id = None
+    repository_id = None
+
+    try:
+        owner = User(email=f"{uuid.uuid4()}@example.test")
+        seed_session.add(owner)
+        seed_session.flush()
+        owner_id = owner.id
+        repository = Repository(
+            owner_id=owner.id,
+            name="claim-test-repository",
+            url="https://github.com/openai/openai-python.git",
+            status=RepositoryStatus.PENDING,
+        )
+        seed_session.add(repository)
+        seed_session.flush()
+        repository_id = repository.id
+        indexing_job = IndexingJob(
+            repository_id=repository.id,
+            type=IndexingJobType.INITIAL,
+            status=IndexingJobStatus.PENDING,
+            progress=0,
+            files_processed=0,
+            files_total=0,
+        )
+        seed_session.add(indexing_job)
+        seed_session.commit()
+
+        first_worker_session = Session(integration_engine)
+        second_worker_session = Session(integration_engine)
+        first_store = RepositoryStore(first_worker_session)
+        second_store = RepositoryStore(second_worker_session)
+
+        first_claim = first_store.claim_next_pending_initial_indexing_job()
+        second_claim = second_store.claim_next_pending_initial_indexing_job()
+
+        assert first_claim is not None
+        assert first_claim.id == indexing_job.id
+        assert second_claim is None
+
+    finally:
+        if second_worker_session is not None:
+            second_worker_session.rollback()
+            second_worker_session.close()
+
+        if first_worker_session is not None:
+            first_worker_session.rollback()
+            first_worker_session.close()
+
+        seed_session.close()
+
+        if owner_id is not None and repository_id is not None:
+            cleanup_session = Session(integration_engine)
+
+            try:
+                repository = cleanup_session.get(Repository, repository_id)
+                owner = cleanup_session.get(User, owner_id)
+
+                if repository is not None:
+                    cleanup_session.delete(repository)
+
+                if owner is not None:
+                    cleanup_session.delete(owner)
+
+                cleanup_session.commit()
+
+            finally:
+                cleanup_session.close()

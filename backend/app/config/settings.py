@@ -25,6 +25,7 @@ class Settings(BaseSettings):
 
     repository_storage_path: Path = PROJECT_ROOT / ".data" / "repositories"
     git_clone_timeout_seconds: int = Field(default=120, gt=0)
+    indexing_worker_poll_seconds: float = Field(default=2, gt=0)
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",

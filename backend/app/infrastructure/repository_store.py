@@ -141,6 +141,27 @@ class RepositoryStore:
 
         return self._db.get(IndexingJob, job_id)
 
+    def claim_next_pending_initial_indexing_job(self) -> IndexingJob | None:
+        """Lock and return the next eligible initial indexing job."""
+
+        statement = (
+            select(IndexingJob)
+            .join(
+                Repository,
+                IndexingJob.repository_id == Repository.id,
+            )
+            .where(
+                IndexingJob.type == IndexingJobType.INITIAL,
+                IndexingJob.status == IndexingJobStatus.PENDING,
+                Repository.status == RepositoryStatus.PENDING,
+            )
+            .order_by(IndexingJob.created_at.asc())
+            .with_for_update(of=IndexingJob, skip_locked=True)
+            .limit(1)
+        )
+
+        return self._db.scalar(statement)
+
     def update_indexing_job(
         self,
         indexing_job: IndexingJob,

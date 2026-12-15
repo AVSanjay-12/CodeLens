@@ -69,6 +69,27 @@ class IndexingJobService:
         """Acquire a snapshot for one pending initial indexing job."""
 
         indexing_job = self._get_pending_initial_job(job_id)
+
+        return self._process_initial_job(indexing_job)
+
+    def process_next_initial_job(self) -> InitialIndexingResult | None:
+        """Claim and process one pending initial indexing job, if available."""
+
+        indexing_job = self._store.claim_next_pending_initial_indexing_job()
+
+        if indexing_job is None:
+            self._db.rollback()
+            return None
+
+        return self._process_initial_job(indexing_job)
+
+    def _process_initial_job(
+        self,
+        indexing_job: IndexingJob,
+    ) -> InitialIndexingResult:
+        """Run the lifecycle and acquisition flow for an already-loaded job."""
+
+        self._validate_pending_initial_job(indexing_job)
         repository = self._get_pending_repository(indexing_job)
 
         self._mark_running(repository, indexing_job)
@@ -102,6 +123,16 @@ class IndexingJobService:
         if indexing_job is None:
             raise IndexingJobNotFound("Indexing job does not exist.")
 
+        self._validate_pending_initial_job(indexing_job)
+
+        return indexing_job
+
+    def _validate_pending_initial_job(
+        self,
+        indexing_job: IndexingJob,
+    ) -> None:
+        """Ensure a job can enter the initial indexing lifecycle."""
+
         if indexing_job.type != IndexingJobType.INITIAL:
             raise InvalidInitialIndexingJob(
                 "Indexing job is not an initial indexing job."
@@ -111,8 +142,6 @@ class IndexingJobService:
             raise InvalidInitialIndexingJob(
                 "Initial indexing job is not pending."
             )
-
-        return indexing_job
 
     def _get_pending_repository(self, indexing_job: IndexingJob) -> Repository:
         repository = self._store.get_repository_by_id(
