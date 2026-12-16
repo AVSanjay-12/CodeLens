@@ -77,3 +77,9 @@ class Repository(Base):
         back_populates="repository",
         cascade="all, delete-orphan",
     )
+
+    files = relationship(
+        "RepositoryFile",
+        back_populates="repository",
+        cascade="all, delete-orphan",
+    )
