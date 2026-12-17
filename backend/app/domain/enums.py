@@ -16,3 +16,18 @@ class IndexingJobStatus(str, Enum):
 class IndexingJobType(str, Enum):
     INITIAL = "INITIAL"
     REINDEX = "REINDEX"
+
+
+class Language(str, Enum):
+    JAVA = "JAVA"
+    PYTHON = "PYTHON"
+    JAVASCRIPT = "JAVASCRIPT"
+    TYPESCRIPT = "TYPESCRIPT"
+    GO = "GO"
+    CPP = "CPP"
+    C = "C"
+    C_CPP_HEADER = "C_CPP_HEADER"
+    SQL = "SQL"
+    XML = "XML"
+    YAML = "YAML"
+    JSON = "JSON"
